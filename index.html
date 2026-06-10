@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Web Doom Raycaster</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body, html { width: 100%; height: 100%; overflow: hidden; background-color: #111; font-family: sans-serif; }
+        
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        canvas {
+            background: #000;
+            display: block;
+            max-width: 100%;
+            max-height: 100%;
+            box-shadow: 0 0 20px rgba(0,0,0,0.8);
+        }
+
+        /* Touch Controls for iPad */
+        #controls {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: grid;
+            grid-template-columns: repeat(3, 70px);
+            grid-template-rows: repeat(2, 70px);
+            gap: 10px;
+            user-select: none;
+        }
+
+        .btn {
+            background: rgba(255, 255, 255, 0.2);
+            border: 2px solid rgba(255, 255, 255, 0.4);
+            color: white;
+            border-radius: 50%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 24px;
+            font-weight: bold;
+            cursor: pointer;
+            backdrop-filter: blur(5px);
+        }
+
+        .btn:active { background: rgba(255, 255, 255, 0.5); }
+        #btn-w { grid-column: 2; }
+        #btn-a { grid-column: 1; grid-row: 2; }
+        #btn-s { grid-column: 2; grid-row: 2; }
+        #btn-d { grid-column: 3; grid-row: 2; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas" width="320" height="240"></canvas>
+
+    <div id="controls">
+        <div class="btn" id="btn-w">W</div>
+        <div class="btn" id="btn-a">A</div>
+        <div class="btn" id="btn-s">S</div>
+        <div class="btn" id="btn-d">D</div>
+    </div>
+</div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+// 1. The Map Grid (1 = Wall, 0 = Empty)
+const MAP = [
+    [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+    [1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1],
+    [1,0,1,1,0,1,0,1,0,1,1,1,1,0,0,1],
+    [1,0,1,0,0,1,0,0,0,0,0,0,1,0,0,1],
+    [1,0,1,0,1,1,1,1,1,1,0,0,1,0,0,1],
+    [1,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1],
+    [1,0,1,1,1,1,0,1,0,1,1,1,1,1,0,1],
+    [1,0,0,0,0,1,0,1,0,0,0,0,0,1,0,1],
+    [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]
+];
+const mapWidth = MAP[0].length;
+const mapHeight = MAP.length;
+
+// Player Variables
+let playerX = 2.5;
+let playerY = 2.5;
+let playerAngle = 0;
+const FOV = Math.PI / 3; // 60 degree field of view
+
+// Movement States
+const keys = { w: false, a: false, s: false, d: false };
+
+// Keyboard Hooks (for testing on laptops)
+window.addEventListener("keydown", (e) => { if(e.key.toLowerCase() in keys) keys[e.key.toLowerCase()] = true; });
+window.addEventListener("keyup", (e) => { if(e.key.toLowerCase() in keys) keys[e.key.toLowerCase()] = false; });
+
+// Touch Hooks (for iPad screen buttons)
+function setupTouchBtn(id, keyKey) {
+    const btn = document.getElementById(id);
+    btn.addEventListener("touchstart", (e) => { e.preventDefault(); keys[keyKey] = true; });
+    btn.addEventListener("touchend", (e) => { e.preventDefault(); keys[keyKey] = false; });
+}
+setupTouchBtn("btn-w", "w");
+setupTouchBtn("btn-a", "a");
+setupTouchBtn("btn-s", "s");
+setupTouchBtn("btn-d", "d");
+
+// Raycasting & Rendering Loop
+function updateAndRender() {
+    // Handle Input Movement
+    const moveSpeed = 0.04;
+    const rotSpeed = 0.03;
+
+    if (keys.a) playerAngle -= rotSpeed;
+    if (keys.d) playerAngle += rotSpeed;
+    
+    if (keys.w) {
+        let nextX = playerX + Math.cos(playerAngle) * moveSpeed;
+        let nextY = playerY + Math.sin(playerAngle) * moveSpeed;
+        if (MAP[Math.floor(playerY)][Math.floor(nextX)] === 0) playerX = nextX;
+        if (MAP[Math.floor(nextY)][Math.floor(playerX)] === 0) playerY = nextY;
+    }
+    if (keys.s) {
+        let nextX = playerX - Math.cos(playerAngle) * moveSpeed;
+        let nextY = playerY - Math.sin(playerAngle) * moveSpeed;
+        if (MAP[Math.floor(playerY)][Math.floor(nextX)] === 0) playerX = nextX;
+        if (MAP[Math.floor(nextY)][Math.floor(playerX)] === 0) playerY = nextY;
+    }
+
+    // Clear Screen (Draw Sky and Floor)
+    ctx.fillStyle = "#222"; // Dark Sky
+    ctx.fillRect(0, 0, canvas.width, canvas.height / 2);
+    ctx.fillStyle = "#444"; // Gray Floor
+    ctx.fillRect(0, canvas.height / 2, canvas.width, canvas.height / 2);
+
+    // Cast Rays Across Canvas Columns
+    for (let i = 0; i < canvas.width; i++) {
+        let rayAngle = (playerAngle - FOV / 2) + (i / canvas.width) * FOV;
+        let distanceToWall = 0;
+        let hitWall = false;
+
+        let cos = Math.cos(rayAngle);
+        let sin = Math.sin(rayAngle);
+
+        while (!hitWall && distanceToWall < 16) {
+            distanceToWall += 0.05;
+            let checkX = Math.floor(playerX + cos * distanceToWall);
+            let checkY = Math.floor(playerY + sin * distanceToWall);
+
+            if (checkX < 0 || checkX >= mapWidth || checkY < 0 || checkY >= mapHeight) {
+                hitWall = true;
+                distanceToWall = 16;
+            } else if (MAP[checkY][checkX] > 0) {
+                hitWall = true;
+            }
+        }
+
+        // Correct Fish-eye Distortion
+        let correctedDist = distanceToWall * Math.cos(rayAngle - playerAngle);
+        if (correctedDist < 0.1) correctedDist = 0.1;
+
+        // Wall Height Calculation
+        let wallHeight = Math.min(canvas.height, (canvas.height / correctedDist));
+
+        // Shading based on wall proximity (creates depth)
+        let colorValue = Math.max(20, 200 - (correctedDist * 12));
+        ctx.strokeStyle = `rgb(${colorValue}, ${colorValue}, ${colorValue})`;
+
+        // Draw the vertical vertical line slice
+        ctx.beginPath();
+        ctx.moveTo(i, (canvas.height / 2) - (wallHeight / 2));
+        ctx.lineTo(i, (canvas.height / 2) + (wallHeight / 2));
+        ctx.stroke();
+    }
+
+    requestAnimationFrame(updateAndRender);
+}
+
+// Kick off the loop
+requestAnimationFrame(updateAndRender);
+</script>
+
+</body>
+</html>
